@@ -1,0 +1,76 @@
+pipeline {
+  agent any
+
+  tools {
+    jdk 'jdk17'
+    maven 'maven3'
+  }
+
+  options {
+    skipDefaultCheckout(true)
+    timestamps()
+  }
+
+  triggers {
+    // githubPush()
+    pollSCM('H/2 * * * *')
+  }
+
+  environment {
+    APP = 'hello-ci'
+    IMAGE = "hello-ci:${BUILD_NUMBER}"
+  }
+
+  stages {
+    stage('Checkout') {
+      steps {
+        checkout scm
+      }
+    }
+
+    stage('Build & Test') {
+      steps {
+        bat 'mvn -B -DskipTests=false clean package'
+      }
+      post {
+        always {
+          junit 'target/surefire-reports/*.xml'
+        }
+      }
+    }
+
+    stage('Archive Artifact') {
+      steps {
+        archiveArtifacts artifacts: 'target/*.jar', fingerprint: true
+      }
+    }
+
+    stage('Docker Build (optional)') {
+      when { expression { fileExists('Dockerfile') } }
+      steps {
+        bat "docker build -t %IMAGE% ."
+      }
+    }
+
+    stage('Deploy (run jar) OR (Docker)') {
+      steps {
+        script {
+          if (fileExists('Dockerfile')) {
+            bat '''
+              docker rm -f hello-ci 2>NUL
+              docker run --name hello-ci --rm %IMAGE%
+            '''
+          } else {
+            bat 'for %f in (target\\*.jar) do java -jar "%f"'
+          }
+        }
+      }
+    }
+  }
+
+  post {
+    success { echo "✅ Build #${BUILD_NUMBER} succeeded." }
+    failure { echo "❌ Build failed. Check logs." }
+  }
+}
+
